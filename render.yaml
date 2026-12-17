@@ -22,3 +22,9 @@ services:
         sync: false        # app Postgres (writes only to schema chat_claude)
       - key: MCP_DATABASE_URL
         sync: false        # READ-ONLY role, required in production
+  - type: web
+    name: autorocket-ai-chat-ui
+    runtime: static
+    rootDir: chat_frontend
+    staticPublishPath: .
+    autoDeploy: false

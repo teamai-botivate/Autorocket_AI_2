@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoRocket AI Chat</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="side-head">
+      <div class="logo">AutoRocket <span>AI</span></div>
+      <button id="newBtn" class="primary">+ New chat</button>
+    </div>
+    <select id="agentSel" title="Agent"></select>
+    <input id="search" placeholder="Search chats…" autocomplete="off">
+    <div id="convList"></div>
+  </aside>
+  <main id="main">
+    <header id="topbar"><button id="menuBtn" aria-label="Menu">☰</button><span id="chatTitle">AutoRocket AI</span><span id="modelTag"></span></header>
+    <div id="messages"></div>
+    <div id="status"></div>
+    <form id="composer">
+      <div id="chips"></div>
+      <div class="row">
+        <label class="attach" title="Attach file">📎<input id="file" type="file" multiple hidden accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,text/csv,text/plain,text/markdown,application/json"></label>
+        <textarea id="input" rows="1" maxlength="4000" placeholder="Ask about your business data…"></textarea>
+        <button id="sendBtn" class="primary" type="submit">Send</button>
+        <button id="stopBtn" type="button" hidden>Stop</button>
+      </div>
+    </form>
+  </main>
+</div>
+<div id="gate" hidden>
+  <div class="card">
+    <h2>Sign in required</h2>
+    <p>Log in to AutoRocket and open <b>AI Chat</b> from there. Your AutoRocket login is used here, no separate password.</p>
+    <a id="loginLink" class="primary linkbtn" href="#">Go to AutoRocket login</a>
+    <div id="devBox" hidden>
+      <input id="tokenIn" placeholder="(dev only) paste JWT">
+      <button id="tokenBtn" class="primary">Continue</button>
+    </div>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

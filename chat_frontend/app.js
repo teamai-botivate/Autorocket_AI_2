@@ -1,0 +1,278 @@
+"use strict";
+/* AutoRocket AI Chat - talks to chat_claude (see chat_claude/docs/API_DOCUMENTATION.md).
+   Auth: the main AutoRocket app opens this page as  <this-site>/?token=<JWT from /api/auth/boardroom-token>.
+   The token is kept in sessionStorage (this tab only) and removed from the address bar. */
+
+const API = (window.CHAT_API_URL || "").replace(/\/$/, "");
+const KEY = "ar_chat_token";
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+let token = "", agents = [], convs = [], current = null, messages = [], attachments = [], busy = false, abortCtl = null, charts = [];
+
+/* ---------- token ---------- */
+function initToken() {
+  const u = new URL(location.href);
+  const t = u.searchParams.get("token");
+  if (t) {
+    try { sessionStorage.setItem(KEY, t); } catch (e) { /* storage blocked */ }
+    u.searchParams.delete("token");
+    history.replaceState(null, "", u.pathname + (u.search || "") + u.hash);
+  }
+  try { token = sessionStorage.getItem(KEY) || ""; } catch (e) { token = ""; }
+  return !!token;
+}
+function logout(msg) {
+  try { sessionStorage.removeItem(KEY); } catch (e) { /* ignore */ }
+  token = "";
+  $("gate").hidden = false;
+  if (msg) $("status").textContent = msg;
+}
+
+/* ---------- http ---------- */
+async function api(method, path, body) {
+  const res = await fetch(API + path, {
+    method,
+    headers: { Authorization: "Bearer " + token, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let j = null;
+  try { j = await res.json(); } catch (e) { /* no body */ }
+  if (res.status === 401) { logout("Session expired. Open the chat again from AutoRocket."); throw new Error("401"); }
+  if (!res.ok || (j && j.success === false)) throw new Error((j && j.message) || "Request failed (" + res.status + ")");
+  return j ? j.data : null;
+}
+
+/* ---------- safe markdown ---------- */
+function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+function inline(s) {
+  return esc(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>");
+}
+function md(src) {
+  const lines = String(src || "").replace(/\r/g, "").split("\n");
+  let out = "", i = 0;
+  while (i < lines.length) {
+    const l = lines[i];
+    if (l.startsWith("```")) {
+      const buf = []; i++;
+      while (i < lines.length && !lines[i].startsWith("```")) buf.push(lines[i++]);
+      i++; out += "<pre><code>" + esc(buf.join("\n")) + "</code></pre>"; continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1])) {
+      const row = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const head = row(l); i += 2; const body = [];
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) body.push(row(lines[i++]));
+      out += "<table><thead><tr>" + head.map((c) => "<th>" + inline(c) + "</th>").join("") + "</tr></thead><tbody>" +
+        body.map((r) => "<tr>" + r.map((c) => "<td>" + inline(c) + "</td>").join("") + "</tr>").join("") + "</tbody></table>";
+      continue;
+    }
+    if (/^\s*([-*]|\d+\.)\s+/.test(l)) {
+      const ord = /^\s*\d+\./.test(l); const items = [];
+      while (i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*([-*]|\d+\.)\s+/, ""));
+      out += (ord ? "<ol>" : "<ul>") + items.map((x) => "<li>" + inline(x) + "</li>").join("") + (ord ? "</ol>" : "</ul>"); continue;
+    }
+    const h = /^(#{1,4})\s+(.*)$/.exec(l);
+    if (h) { out += "<h" + (h[1].length + 2) + ">" + inline(h[2]) + "</h" + (h[1].length + 2) + ">"; i++; continue; }
+    if (l.trim() === "") { i++; continue; }
+    const p = []; while (i < lines.length && lines[i].trim() !== "" && !/^(```|#{1,4}\s|\s*([-*]|\d+\.)\s+|\s*\|)/.test(lines[i])) p.push(lines[i++]);
+    if (!p.length) { p.push(lines[i++]); }
+    out += "<p>" + inline(p.join("\n")).replace(/\n/g, "<br>") + "</p>";
+  }
+  return out;
+}
+
+/* ---------- rendering ---------- */
+function renderBlocks(blocks, into) {
+  (blocks || []).forEach((b) => {
+    if (b.type === "kpi") {
+      const g = el("div", "kpis");
+      (b.items || []).forEach((k) => {
+        const c = el("div", "kpi"); c.append(el("div", "l", k.label), el("div", "v", k.value));
+        if (k.delta) c.append(el("div", "d " + (k.trend || ""), (k.trend === "up" ? "▲ " : k.trend === "down" ? "▼ " : "") + k.delta));
+        g.append(c);
+      });
+      into.append(g);
+    } else if (b.type === "chart" && window.Chart) {
+      const box = el("div", "chartbox"), cv = el("canvas"); box.append(cv); into.append(box);
+      const pie = b.chart === "pie";
+      const palette = ["#4f46e5", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6", "#64748b"];
+      charts.push(new Chart(cv, {
+        type: b.chart,
+        data: { labels: b.labels, datasets: b.series.map((s, n) => ({ label: s.name, data: s.data, backgroundColor: pie ? palette : palette[n % palette.length], borderColor: pie ? "#fff" : palette[n % palette.length], tension: 0.25 })) },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { title: { display: !!b.title, text: b.title || "" } } },
+      }));
+    }
+  });
+}
+function toolRow(trace) {
+  const w = el("div", "tools");
+  (trace || []).forEach((t) => w.append(el("span", "tool " + (t.ok ? "ok" : "bad"), t.label || t.name)));
+  return w;
+}
+function renderMessages() {
+  charts.forEach((c) => c.destroy()); charts = [];
+  const box = $("messages"); box.textContent = "";
+  if (!messages.length) { renderWelcome(box); return; }
+  messages.forEach((m, idx) => {
+    const row = el("div", "msg " + m.role), b = el("div", "bubble");
+    if (m.role === "user") {
+      b.textContent = m.content || "";
+      if (m.attachments && m.attachments.length) b.append(el("div", "files", "📎 " + m.attachments.map((a) => a.name).join(", ")));
+    } else {
+      if (m.status === "error") b.classList.add("err");
+      if (m.toolTrace && m.toolTrace.length) b.append(toolRow(m.toolTrace));
+      const body = el("div"); body.innerHTML = md(m.content); b.append(body);
+      renderBlocks(m.blocks, b);
+      if (m.status === "stopped") b.append(el("div", "stopped", "(stopped)"));
+      if (idx === messages.length - 1 && !busy) {
+        const a = el("div", "acts"), r = el("button", null, "↻ Regenerate");
+        r.onclick = () => stream("/chat/conversations/" + current.id + "/regenerate", null, true);
+        a.append(r); b.append(a);
+      }
+    }
+    row.append(b); box.append(row);
+  });
+  box.scrollTop = box.scrollHeight;
+}
+function renderWelcome(box) {
+  const ag = agents.find((a) => a.key === (current ? current.agent : $("agentSel").value)) || agents[0];
+  const w = el("div", "welcome");
+  w.append(el("h2", null, ag ? ag.title || ag.label : "AutoRocket AI"), el("p", null, ag ? ag.description || "" : "Ask about your business data."));
+  const s = el("div", "sugs");
+  ((ag && ag.suggestions) || []).forEach((q) => { const b = el("button", null, q); b.onclick = () => { $("input").value = q; send(); }; s.append(b); });
+  w.append(s); box.append(w);
+}
+function renderConvs() {
+  const box = $("convList"); box.textContent = "";
+  convs.forEach((c) => {
+    const row = el("div", "conv" + (current && current.id === c.id ? " on" : ""));
+    const t = el("span", "t", c.title || "New chat"); row.append(t);
+    if (c.agent && c.agent !== "general") row.append(el("span", "a", c.agent));
+    const ren = el("button", null, "✎"), del = el("button", null, "🗑");
+    ren.title = "Rename"; del.title = "Delete";
+    ren.onclick = async (e) => { e.stopPropagation(); const n = prompt("Rename chat", c.title); if (n && n.trim()) { await api("PATCH", "/chat/conversations/" + c.id, { title: n.trim() }); await loadConvs(); } };
+    del.onclick = async (e) => { e.stopPropagation(); if (!confirm("Delete this chat?")) return; await api("DELETE", "/chat/conversations/" + c.id); if (current && current.id === c.id) { current = null; messages = []; } await loadConvs(); renderMessages(); $("chatTitle").textContent = "AutoRocket AI"; };
+    row.onclick = () => openConv(c.id);
+    row.append(ren, del); box.append(row);
+  });
+}
+
+/* ---------- data ---------- */
+async function loadConvs() {
+  const q = $("search").value.trim();
+  convs = await api("GET", "/chat/conversations" + (q ? "?q=" + encodeURIComponent(q) : "")) || [];
+  renderConvs();
+}
+async function openConv(id) {
+  const d = await api("GET", "/chat/conversations/" + id);
+  current = d.conversation; messages = d.messages || [];
+  $("chatTitle").textContent = current.title || "Chat"; $("sidebar").classList.remove("open");
+  renderConvs(); renderMessages();
+}
+async function newChat() {
+  current = null; messages = []; $("chatTitle").textContent = "AutoRocket AI"; $("status").textContent = "";
+  renderConvs(); renderMessages(); $("sidebar").classList.remove("open"); $("input").focus();
+}
+
+/* ---------- streaming ---------- */
+function setBusy(b) { busy = b; $("sendBtn").hidden = b; $("stopBtn").hidden = !b; $("input").disabled = b; }
+async function send() {
+  const text = $("input").value.trim();
+  if (busy || (!text && !attachments.length)) return;
+  $("status").textContent = "";
+  if (!current) current = await api("POST", "/chat/conversations", { agent: $("agentSel").value || "general" });
+  const body = { content: text || undefined, attachments: attachments.length ? attachments : undefined };
+  messages.push({ role: "user", content: text, attachments: attachments.map((a) => ({ name: a.name })) });
+  $("input").value = ""; autosize(); attachments = []; renderChips();
+  await stream("/chat/conversations/" + current.id + "/messages", body, false);
+}
+async function stream(path, body, isRegen) {
+  setBusy(true);
+  if (isRegen && messages.length && messages[messages.length - 1].role === "assistant") messages.pop();
+  const live = { role: "assistant", content: "", blocks: [], toolTrace: [], status: "complete" };
+  const run = {}; messages.push(live); renderMessages();
+  const bubbleEl = () => $("messages").lastElementChild && $("messages").lastElementChild.querySelector(".bubble");
+  const paint = () => {
+    const b = bubbleEl(); if (!b) return; b.textContent = "";
+    const tr = Object.values(run); if (tr.length) { const w = el("div", "tools"); tr.forEach((t) => w.append(el("span", "tool " + (t.done ? (t.ok ? "ok" : "bad") : "run"), t.label))); b.append(w); }
+    const d = el("div"); d.innerHTML = md(live.content) || (tr.length ? "" : "<p>…</p>"); b.append(d);
+    $("messages").scrollTop = $("messages").scrollHeight;
+  };
+  abortCtl = new AbortController();
+  try {
+    const res = await fetch(API + path, { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined, signal: abortCtl.signal });
+    if (res.status === 401) { logout("Session expired. Open the chat again from AutoRocket."); throw new Error("401"); }
+    if (!res.ok) { let m = "Request failed (" + res.status + ")"; try { m = (await res.json()).message || m; } catch (e) { /* none */ } throw new Error(m); }
+    const rd = res.body.getReader(), dec = new TextDecoder(); let buf = "";
+    for (;;) {
+      const { value, done } = await rd.read(); if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let k; while ((k = buf.indexOf("\n\n")) >= 0) {
+        const chunk = buf.slice(0, k); buf = buf.slice(k + 2);
+        const dl = chunk.split("\n").find((x) => x.startsWith("data:")); if (!dl) continue;
+        let ev; try { ev = JSON.parse(dl.slice(5)); } catch (e) { continue; }
+        if (ev.type === "text_delta") { live.content += ev.text; paint(); }
+        else if (ev.type === "text_reset") { live.content = ""; paint(); }
+        else if (ev.type === "tool_start") { run[ev.id] = { label: ev.label || ev.name, done: false }; paint(); }
+        else if (ev.type === "tool_end") { if (run[ev.id]) { run[ev.id].done = true; run[ev.id].ok = ev.ok; paint(); } }
+        else if (ev.type === "error") { live.content = live.content || ev.message; live.status = "error"; $("status").textContent = ev.message; }
+        else if (ev.type === "done") { messages[messages.length - 1] = ev.message; }
+      }
+    }
+  } catch (e) {
+    if (e.name !== "AbortError" && e.message !== "401") { live.status = "error"; live.content = live.content || e.message; $("status").textContent = e.message; }
+  } finally {
+    abortCtl = null; setBusy(false);
+    renderMessages(); loadConvs().catch(() => {});
+    if (current) api("GET", "/chat/conversations/" + current.id).then((d) => { current = d.conversation; $("chatTitle").textContent = current.title || "Chat"; messages = d.messages; renderMessages(); }).catch(() => {});
+  }
+}
+async function stop() { if (current) { try { await api("POST", "/chat/conversations/" + current.id + "/stop"); } catch (e) { /* ignore */ } } if (abortCtl) abortCtl.abort(); }
+
+/* ---------- attachments / input ---------- */
+function renderChips() {
+  const c = $("chips"); c.textContent = "";
+  attachments.forEach((a, i) => { const x = el("span", "chip", a.name), b = el("b", null, "×"); b.onclick = () => { attachments.splice(i, 1); renderChips(); }; x.append(b); c.append(x); });
+}
+function readFile(f) {
+  return new Promise((ok, no) => {
+    const r = new FileReader();
+    r.onload = () => ok({ name: f.name, mime: f.type || "application/octet-stream", data: String(r.result).split(",")[1] });
+    r.onerror = () => no(new Error("Could not read " + f.name)); r.readAsDataURL(f);
+  });
+}
+function autosize() { const t = $("input"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 160) + "px"; }
+
+/* ---------- start ---------- */
+async function start() {
+  try {
+    const [st, ag] = await Promise.all([api("GET", "/chat/status"), api("GET", "/chat/agents")]);
+    $("modelTag").textContent = st && st.model ? st.model : "";
+    if (st && st.configured === false) $("status").textContent = "AI is not configured on the server yet.";
+    agents = ag || [];
+    const sel = $("agentSel"); sel.textContent = "";
+    agents.forEach((a) => { const o = el("option", null, a.label || a.key); o.value = a.key; sel.append(o); });
+    await loadConvs(); renderMessages();
+  } catch (e) { if (e.message !== "401") $("status").textContent = "Cannot reach the chat service: " + e.message; }
+}
+document.addEventListener("DOMContentLoaded", () => {
+  $("newBtn").onclick = newChat;
+  $("menuBtn").onclick = () => $("sidebar").classList.toggle("open");
+  $("agentSel").onchange = () => { if (!current) renderMessages(); };
+  let tm; $("search").oninput = () => { clearTimeout(tm); tm = setTimeout(() => loadConvs().catch(() => {}), 250); };
+  $("composer").onsubmit = (e) => { e.preventDefault(); send().catch((er) => { $("status").textContent = er.message; setBusy(false); }); };
+  $("stopBtn").onclick = stop;
+  $("input").oninput = autosize;
+  $("input").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("composer").requestSubmit(); } };
+  $("file").onchange = async (e) => {
+    try { for (const f of e.target.files) { if (attachments.length >= 3) break; if (f.size > 5 * 1024 * 1024) { $("status").textContent = f.name + " is over 5 MB"; continue; } attachments.push(await readFile(f)); } } catch (er) { $("status").textContent = er.message; }
+    e.target.value = ""; renderChips();
+  };
+  $("tokenBtn").onclick = () => { const v = $("tokenIn").value.trim(); if (!v) return; try { sessionStorage.setItem(KEY, v); } catch (e) { /* ignore */ } token = v; $("gate").hidden = true; start(); };
+  $("loginLink").href = window.AUTOROCKET_APP_URL || "#";
+  if (new URL(location.href).searchParams.has("dev") || /^(localhost|127\.)/.test(location.hostname)) $("devBox").hidden = false;
+  if (initToken()) start(); else $("gate").hidden = false;
+});
