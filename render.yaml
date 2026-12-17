@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: autorocket-ai-chat
+    runtime: docker
+    rootDir: chat_claude
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: CORS_ORIGIN
+        sync: false        # e.g. https://app.autorocket.in,https://ai-boardroom.autorocket.in
+      - key: JWT_SECRET
+        sync: false        # MUST equal backend_botivate_os JWT_SECRET
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: CLAUDE_MODEL
+        value: claude-opus-5-5
+      - key: DATABASE_URL
+        sync: false        # app Postgres (writes only to schema chat_claude)
+      - key: MCP_DATABASE_URL
+        sync: false        # READ-ONLY role, required in production
