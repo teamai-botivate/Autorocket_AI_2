@@ -220,11 +220,24 @@ async function stream(path, body, isRegen) {
   if (isRegen && messages.length && messages[messages.length - 1].role === "assistant") messages.pop();
   const live = { role: "assistant", content: "", blocks: [], toolTrace: [], status: "complete" };
   const run = {}; messages.push(live); renderMessages();
+  // typewriter: text arrives in bursts, so we reveal it smoothly; the saved (database) message is the final truth
+  let shown = 0, finished = false, timer = null, drainResolve = null;
+  const calm = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const tick = () => {
+    const len = live.content.length, backlog = len - shown;
+    if (backlog > 0) { shown = calm ? len : Math.min(len, shown + Math.max(1, Math.ceil(backlog / 28))); paint(); }
+    if (shown >= len && finished) { clearInterval(timer); timer = null; paint(); if (drainResolve) drainResolve(); }
+  };
+  const kick = () => { if (!timer) timer = setInterval(tick, 18); };
+  const drain = () => new Promise((ok) => { finished = true; if (shown >= live.content.length) { if (timer) { clearInterval(timer); timer = null; } paint(); ok(); } else { drainResolve = ok; kick(); } });
   const bubbleEl = () => $("messages").lastElementChild && $("messages").lastElementChild.querySelector(".bubble");
   const paint = () => {
     const b = bubbleEl(); if (!b) return; b.textContent = "";
     const tr = Object.values(run); if (tr.length) { const w = el("div", "tools"); tr.forEach((t) => w.append(el("span", "tool " + (t.done ? (t.ok ? "ok" : "bad") : "run"), t.label))); b.append(w); }
-    const d = el("div"); d.innerHTML = md(live.content) || (tr.length ? "" : "<p>…</p>"); b.append(d);
+    const typing = !finished || shown < live.content.length;
+    let html = md(live.content.slice(0, shown)) || (tr.length ? "" : "<p>…</p>");
+    if (typing) html = /<\/(p|li|td|th|h\d)>$/.test(html) ? html.replace(/(<\/(p|li|td|th|h\d)>)$/, '<span class="cursor"></span>$1') : html + '<span class="cursor"></span>';
+    const d = el("div"); d.innerHTML = html; b.append(d);
     $("messages").scrollTop = $("messages").scrollHeight;
   };
   abortCtl = new AbortController();
@@ -240,17 +253,19 @@ async function stream(path, body, isRegen) {
         const chunk = buf.slice(0, k); buf = buf.slice(k + 2);
         const dl = chunk.split("\n").find((x) => x.startsWith("data:")); if (!dl) continue;
         let ev; try { ev = JSON.parse(dl.slice(5)); } catch (e) { continue; }
-        if (ev.type === "text_delta") { live.content += ev.text; paint(); }
-        else if (ev.type === "text_reset") { live.content = ""; paint(); }
+        if (ev.type === "text_delta") { live.content += ev.text; kick(); }
+        else if (ev.type === "text_reset") { live.content = ""; shown = 0; paint(); }
         else if (ev.type === "tool_start") { run[ev.id] = { label: ev.label || ev.name, done: false }; paint(); }
         else if (ev.type === "tool_end") { if (run[ev.id]) { run[ev.id].done = true; run[ev.id].ok = ev.ok; paint(); } }
         else if (ev.type === "error") { live.content = live.content || ev.message; live.status = "error"; $("status").textContent = ev.message; }
-        else if (ev.type === "done") { messages[messages.length - 1] = ev.message; }
+        else if (ev.type === "done") { messages[messages.length - 1] = ev.message; if (ev.message && typeof ev.message.content === "string") { live.content = ev.message.content; kick(); } }
       }
     }
+    await drain(); // let the typing finish before the final render
   } catch (e) {
     if (e.name !== "AbortError" && e.message !== "401") { live.status = "error"; live.content = live.content || e.message; $("status").textContent = e.message; }
   } finally {
+    finished = true; shown = live.content.length; if (timer) { clearInterval(timer); timer = null; }
     abortCtl = null; setBusy(false);
     renderMessages(); loadConvs().catch(() => {});
     if (current) api("GET", "/chat/conversations/" + current.id).then((d) => { current = d.conversation; $("chatTitle").textContent = current.title || "Chat"; messages = d.messages; renderMessages(); }).catch(() => {});

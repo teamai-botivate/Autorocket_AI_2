@@ -64,3 +64,7 @@ html,body{height:100dvh}#app{height:100dvh}
   button{min-height:38px}
 }
 @media(max-width:380px){.kpis{grid-template-columns:1fr}#modelTag{display:none}}
+
+.cursor{display:inline-block;width:7px;height:1.05em;margin-left:2px;vertical-align:-2px;background:var(--pr);border-radius:1px;animation:blink 1s steps(2,start) infinite}
+@keyframes blink{to{visibility:hidden}}
+@media(prefers-reduced-motion:reduce){.cursor{animation:none}}
