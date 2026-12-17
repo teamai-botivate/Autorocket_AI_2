@@ -22,11 +22,35 @@ function initToken() {
   try { token = sessionStorage.getItem(KEY) || ""; } catch (e) { token = ""; }
   return !!token;
 }
+const KEYSTORE = "ar_chat_access_key";
+// No login screen: the site's own server signs in with the one configured account (server env) and hands back a chat token.
+// If the server has an access key set, the visitor must enter it once (kept in this tab only).
+async function getSession() {
+  let key = ""; try { key = sessionStorage.getItem(KEYSTORE) || ""; } catch (e) { key = ""; }
+  const r = await fetch("/api/session", { headers: key ? { "x-access-key": key } : {} });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { const err = new Error("ACCESS_KEY"); err.needKey = true; throw err; }
+  if (!r.ok || !j.token) throw new Error(j.message || "Could not start the session");
+  return j.token;
+}
+async function boot() {
+  try {
+    token = await getSession();
+    try { sessionStorage.setItem(KEY, token); } catch (e) { /* ignore */ }
+    $("gate").hidden = true; $("status").textContent = "";
+    await start();
+  } catch (e) {
+    if (e.needKey) { $("gate").hidden = false; if ($("keyIn").value) $("keyErr").textContent = "Wrong access key"; }
+    else $("status").textContent = e.message;
+  }
+}
+let reauth = false;
 function logout(msg) {
   try { sessionStorage.removeItem(KEY); } catch (e) { /* ignore */ }
   token = "";
-  $("gate").hidden = false;
-  if (msg) $("status").textContent = msg;
+  if (reauth) { $("status").textContent = msg || "Session expired. Reload the page."; return; }
+  reauth = true; setTimeout(() => { reauth = false; }, 5000); // one automatic re-login, then stop (avoids loops)
+  boot();
 }
 
 /* ---------- http ---------- */
@@ -87,6 +111,7 @@ function md(src) {
 /* ---------- rendering ---------- */
 function renderBlocks(blocks, into) {
   (blocks || []).forEach((b) => {
+   try {
     if (b.type === "kpi") {
       const g = el("div", "kpis");
       (b.items || []).forEach((k) => {
@@ -95,7 +120,7 @@ function renderBlocks(blocks, into) {
         g.append(c);
       });
       into.append(g);
-    } else if (b.type === "chart" && window.Chart) {
+    } else if (b.type === "chart" && window.Chart && Array.isArray(b.series) && Array.isArray(b.labels) && ["bar", "line", "pie", "doughnut"].includes(b.chart)) {
       const box = el("div", "chartbox"), cv = el("canvas"); box.append(cv); into.append(box);
       const pie = b.chart === "pie";
       const palette = ["#4f46e5", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6", "#64748b"];
@@ -105,6 +130,7 @@ function renderBlocks(blocks, into) {
         options: { responsive: true, maintainAspectRatio: false, plugins: { title: { display: !!b.title, text: b.title || "" } } },
       }));
     }
+   } catch (e) { into.append(el("div", "stopped", "(block unavailable)")); }
   });
 }
 function toolRow(trace) {
@@ -271,8 +297,7 @@ document.addEventListener("DOMContentLoaded", () => {
     try { for (const f of e.target.files) { if (attachments.length >= 3) break; if (f.size > 5 * 1024 * 1024) { $("status").textContent = f.name + " is over 5 MB"; continue; } attachments.push(await readFile(f)); } } catch (er) { $("status").textContent = er.message; }
     e.target.value = ""; renderChips();
   };
-  $("tokenBtn").onclick = () => { const v = $("tokenIn").value.trim(); if (!v) return; try { sessionStorage.setItem(KEY, v); } catch (e) { /* ignore */ } token = v; $("gate").hidden = true; start(); };
-  $("loginLink").href = window.AUTOROCKET_APP_URL || "#";
-  if (new URL(location.href).searchParams.has("dev") || /^(localhost|127\.)/.test(location.hostname)) $("devBox").hidden = false;
-  if (initToken()) start(); else $("gate").hidden = false;
+  $("keyBtn").onclick = () => { const v = $("keyIn").value.trim(); if (!v) return; try { sessionStorage.setItem(KEYSTORE, v); } catch (e) { /* ignore */ } $("keyErr").textContent = ""; boot(); };
+  $("keyIn").onkeydown = (e) => { if (e.key === "Enter") $("keyBtn").click(); };
+  boot();
 });

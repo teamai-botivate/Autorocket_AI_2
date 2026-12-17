@@ -11,6 +11,7 @@ COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 COPY scripts ./scripts
 COPY sql ./sql
+COPY public ./public
 # system prompts are read at runtime from /app/AI/prompts (see src/chat/prompts.ts)
 COPY AI ./AI
 RUN npm run build

@@ -34,16 +34,14 @@
 </div>
 <div id="gate" hidden>
   <div class="card">
-    <h2>Sign in required</h2>
-    <p>Log in to AutoRocket and open <b>AI Chat</b> from there. Your AutoRocket login is used here, no separate password.</p>
-    <a id="loginLink" class="primary linkbtn" href="#">Go to AutoRocket login</a>
-    <div id="devBox" hidden>
-      <input id="tokenIn" placeholder="(dev only) paste JWT">
-      <button id="tokenBtn" class="primary">Continue</button>
-    </div>
+    <h2>Access key</h2>
+    <p>Enter the access key for this chat.</p>
+    <input id="keyIn" type="password" placeholder="Access key" autocomplete="off">
+    <button id="keyBtn" class="primary">Open chat</button>
+    <div id="keyErr" class="lerr"></div>
   </div>
 </div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="vendor/chart.umd.min.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
 </body>

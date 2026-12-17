@@ -22,9 +22,12 @@ services:
         sync: false        # app Postgres (writes only to schema chat_claude)
       - key: MCP_DATABASE_URL
         sync: false        # READ-ONLY role, required in production
-  - type: web
-    name: autorocket-ai-chat-ui
-    runtime: static
-    rootDir: chat_frontend
-    staticPublishPath: .
-    autoDeploy: false
+      # --- built-in web UI (same service): one fixed AutoRocket account signs in server-side ---
+      - key: AUTOROCKET_API_URL
+        value: https://autobackend.autorocket.in/api
+      - key: DEMO_MOBILE
+        sync: false
+      - key: DEMO_PASSWORD
+        sync: false
+      - key: DEMO_ACCESS_KEY
+        sync: false        # visitors must type this key (recommended)

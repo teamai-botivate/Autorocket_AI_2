@@ -48,3 +48,19 @@ select,input,textarea{font:inherit;color:var(--tx);background:var(--bg);border:1
 #gate[hidden]{display:none}.card{background:var(--bg);border:1px solid var(--bd);border-radius:14px;padding:22px;max-width:440px;display:flex;flex-direction:column;gap:10px}
 @media(max-width:760px){#sidebar{position:fixed;inset:0 25% 0 0;z-index:5;transform:translateX(-100%);transition:.2s}#sidebar.open{transform:none}#menuBtn{display:block}}
 .linkbtn{display:inline-block;text-align:center;text-decoration:none;border-radius:8px;padding:8px 12px}
+.lform{display:flex;flex-direction:column;gap:8px}.lerr{color:var(--er);font-size:13px;min-height:16px}
+/* ---- responsive polish ---- */
+html,body{height:100dvh}#app{height:100dvh}
+#input,select,input{font-size:16px} /* stops iOS zoom on focus */
+#messages{-webkit-overflow-scrolling:touch}
+#composer{padding-bottom:max(10px,env(safe-area-inset-bottom))}
+.bubble img{max-width:100%}
+@media(max-width:760px){
+  #sidebar{inset:0 18% 0 0;width:auto;max-width:320px;box-shadow:2px 0 18px rgba(0,0,0,.25)}
+  .conv button{visibility:visible}
+  #messages{padding:12px 10px}#topbar{padding:8px 10px}
+  .bubble{padding:9px 11px}.kpis{grid-template-columns:repeat(2,1fr)}.chartbox{height:240px}
+  #composer{padding-left:10px;padding-right:10px}
+  button{min-height:38px}
+}
+@media(max-width:380px){.kpis{grid-template-columns:1fr}#modelTag{display:none}}
