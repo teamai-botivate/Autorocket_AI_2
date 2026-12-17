@@ -80,3 +80,12 @@ html,body{height:100dvh}#app{height:100dvh}
 @keyframes shimmer{to{background-position:-200% 0}}
 .bubble>div>*:last-child{margin-bottom:0}
 @media(prefers-reduced-motion:reduce){.cursor,.dots i,.thinking .tl{animation:none}.thinking .tl{color:var(--mu)}}
+
+/* "Why this answer?" */
+.acts{display:flex;gap:6px;flex-wrap:wrap}
+.acts button.why.on{background:var(--bg);border-color:var(--pr);color:var(--pr)}
+.whybox{margin-top:8px;border:1px solid var(--bd);border-left:3px solid var(--pr);border-radius:10px;background:var(--bg);padding:10px 12px;font-size:13px}
+.whybox[hidden]{display:none}.wtitle{font-weight:600;margin-bottom:6px}
+.wrow{display:flex;gap:10px;margin:4px 0}.wrow b{min-width:96px;color:var(--mu);font-weight:600}.wrow span,.wrow ul{flex:1;margin:0}
+.wrow ul{padding-left:16px}.wfoot{margin-top:8px;color:var(--mu);font-size:12px}
+@media(max-width:560px){.wrow{flex-direction:column;gap:2px}.wrow b{min-width:0}}

@@ -138,6 +138,29 @@ function toolRow(trace) {
   (trace || []).forEach((t) => w.append(el("span", "tool " + (t.ok ? "ok" : "bad"), friendly(t.label || t.name))));
   return w;
 }
+// Explains where an answer came from, using only what the server shares with the browser:
+// the question, which data lookups ran (names/status/time) and model/token facts. SQL and raw results are never sent to the browser.
+function whyPanel(m, question) {
+  const box = el("div", "whybox"), row = (k, v) => { const r = el("div", "wrow"); r.append(el("b", null, k), el("span", null, v)); box.append(r); };
+  const used = (m.toolTrace || []);
+  box.append(el("div", "wtitle", "Why you got this answer"));
+  if (question) row("Your question", question.length > 160 ? question.slice(0, 160) + "…" : question);
+  if (used.length) {
+    const l = el("div", "wrow"); l.append(el("b", null, "Data checked"));
+    const ul = el("ul"); used.forEach((t) => ul.append(el("li", null, (t.ok ? "✓ " : "✗ ") + friendly(t.label || t.name) + (t.ms != null ? " · " + (t.ms / 1000).toFixed(1) + " s" : ""))));
+    l.append(ul); box.append(l);
+    row("How", "I looked up your company's live data (read-only, only your company) and wrote the answer from those results.");
+    if (used.some((t) => !t.ok)) row("Note", "A lookup failed, so part of the answer may be incomplete. Try asking again.");
+  } else {
+    row("How", "No company data was looked up for this reply. It comes from the conversation and general knowledge, so do not treat it as a figure from your records.");
+  }
+  if (m.status === "stopped") row("Note", "You stopped this answer before it finished.");
+  if (m.status === "error") row("Note", "This answer ended with an error.");
+  const bits = []; if (m.model) bits.push(m.model); if (m.inputTokens || m.outputTokens) bits.push((m.inputTokens || 0) + " in / " + (m.outputTokens || 0) + " out tokens");
+  if (m.createdAt) { try { bits.push(new Date(m.createdAt).toLocaleString()); } catch (e) { /* ignore */ } }
+  if (bits.length) box.append(el("div", "wfoot", bits.join(" · ")));
+  return box;
+}
 function renderMessages() {
   charts.forEach((c) => c.destroy()); charts = [];
   const box = $("messages"); box.textContent = "";
@@ -153,10 +176,12 @@ function renderMessages() {
       const body = el("div"); body.innerHTML = md(m.content); b.append(body);
       renderBlocks(m.blocks, b);
       if (m.status === "stopped") b.append(el("div", "stopped", "(stopped)"));
-      if (idx === messages.length - 1 && !busy) {
-        const a = el("div", "acts"), r = el("button", null, "↻ Regenerate");
-        r.onclick = () => stream("/chat/conversations/" + current.id + "/regenerate", null, true);
-        a.append(r); b.append(a);
+      if (m.id) { // saved answers only (not while still streaming)
+        const a = el("div", "acts"), w = el("button", "why", "ⓘ Why this answer?"), panel = whyPanel(m, idx > 0 && messages[idx - 1].role === "user" ? messages[idx - 1].content : "");
+        panel.hidden = true; w.onclick = () => { panel.hidden = !panel.hidden; w.classList.toggle("on", !panel.hidden); $("messages").scrollTop += panel.hidden ? 0 : 120; };
+        a.append(w);
+        if (idx === messages.length - 1 && !busy) { const r = el("button", null, "↻ Regenerate"); r.onclick = () => stream("/chat/conversations/" + current.id + "/regenerate", null, true); a.append(r); }
+        b.append(a, panel);
       }
     }
     row.append(b); box.append(row);
