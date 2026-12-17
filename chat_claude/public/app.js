@@ -135,7 +135,7 @@ function renderBlocks(blocks, into) {
 }
 function toolRow(trace) {
   const w = el("div", "tools");
-  (trace || []).forEach((t) => w.append(el("span", "tool " + (t.ok ? "ok" : "bad"), t.label || t.name)));
+  (trace || []).forEach((t) => w.append(el("span", "tool " + (t.ok ? "ok" : "bad"), friendly(t.label || t.name))));
   return w;
 }
 function renderMessages() {
@@ -215,6 +215,13 @@ async function send() {
   $("input").value = ""; autosize(); attachments = []; renderChips();
   await stream("/chat/conversations/" + current.id + "/messages", body, false);
 }
+// "Calculating business metric · hr.employee_count" -> "Calculating business metric: employee count (hr)"
+function friendly(label) {
+  const [a, b] = String(label || "Working").split("·").map((x) => x.trim());
+  if (!b) return a;
+  const p = b.split("."), nice = (p.length > 1 ? p.slice(1).join(" ") : p[0]).replace(/_/g, " ");
+  return a + ": " + nice + (p.length > 1 ? " (" + p[0] + ")" : "");
+}
 async function stream(path, body, isRegen) {
   setBusy(true);
   if (isRegen && messages.length && messages[messages.length - 1].role === "assistant") messages.pop();
@@ -225,17 +232,31 @@ async function stream(path, body, isRegen) {
   const calm = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const tick = () => {
     const len = live.content.length, backlog = len - shown;
-    if (backlog > 0) { shown = calm ? len : Math.min(len, shown + Math.max(1, Math.ceil(backlog / 28))); paint(); }
+    if (backlog > 0) {
+      if (calm) shown = len;
+      else { // reveal whole words, a few per tick; speeds up by itself when far behind (so it never lags the server)
+        let n = 1 + Math.floor(backlog / 90); const re = /\S+\s*/g; re.lastIndex = shown;
+        while (n-- > 0) { const m = re.exec(live.content); if (!m) { shown = len; break; } shown = re.lastIndex; }
+      }
+      paint();
+    }
     if (shown >= len && finished) { clearInterval(timer); timer = null; paint(); if (drainResolve) drainResolve(); }
   };
-  const kick = () => { if (!timer) timer = setInterval(tick, 18); };
+  const kick = () => { if (!timer) timer = setInterval(tick, 32); };
   const drain = () => new Promise((ok) => { finished = true; if (shown >= live.content.length) { if (timer) { clearInterval(timer); timer = null; } paint(); ok(); } else { drainResolve = ok; kick(); } });
   const bubbleEl = () => $("messages").lastElementChild && $("messages").lastElementChild.querySelector(".bubble");
   const paint = () => {
     const b = bubbleEl(); if (!b) return; b.textContent = "";
-    const tr = Object.values(run); if (tr.length) { const w = el("div", "tools"); tr.forEach((t) => w.append(el("span", "tool " + (t.done ? (t.ok ? "ok" : "bad") : "run"), t.label))); b.append(w); }
+    const tr = Object.values(run); if (tr.length) { const w = el("div", "tools"); tr.forEach((t) => w.append(el("span", "tool " + (t.done ? (t.ok ? "ok" : "bad") : "run"), friendly(t.label)))); b.append(w); }
+    if (!shown && !live.content) { // nothing to type yet: show that work is happening
+      const running = tr.find((t) => !t.done);
+      const th = el("div", "thinking"); th.append(el("span", "dots"), el("span", "tl", running ? friendly(running.label) : "Thinking…"));
+      th.firstChild.innerHTML = "<i></i><i></i><i></i>"; b.append(th); $("messages").scrollTop = $("messages").scrollHeight; return;
+    }
     const typing = !finished || shown < live.content.length;
-    let html = md(live.content.slice(0, shown)) || (tr.length ? "" : "<p>…</p>");
+    let part = live.content.slice(0, shown);
+    if (typing) { if ((part.match(/\*\*/g) || []).length % 2) part += "**"; if ((part.match(/`/g) || []).length % 2 && !/```/.test(part)) part += "`"; } // never show half-open bold/code markers
+    let html = md(part) || (tr.length ? "" : "<p>…</p>");
     if (typing) html = /<\/(p|li|td|th|h\d)>$/.test(html) ? html.replace(/(<\/(p|li|td|th|h\d)>)$/, '<span class="cursor"></span>$1') : html + '<span class="cursor"></span>';
     const d = el("div"); d.innerHTML = html; b.append(d);
     $("messages").scrollTop = $("messages").scrollHeight;
