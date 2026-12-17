@@ -1,0 +1,41 @@
+# AutoRocket AI Chat (chat_claude) — requirements
+# This is a Node.js project: the source of truth for packages is package.json /
+# package-lock.json. Install everything with:   npm install
+# This file is a human-readable summary.
+
+## Runtime
+node >= 20            (developed and tested on 22.20)
+npm >= 10
+PostgreSQL            (same database as backend_botivate_os; schema "chat_claude" added by sql/001_chat_schema.sql)
+
+## Runtime packages (npm dependencies)
+@anthropic-ai/sdk ^1.21.0          # Claude API (streaming + tool use)
+@modelcontextprotocol/sdk ^1.32.2  # Database MCP server + client
+express ^4.22.3
+cors ^2.8.6
+helmet ^9.0.0
+express-rate-limit ^8.7.6
+jsonwebtoken ^9.0.3                # verifies the AutoRocket JWT
+pg ^8.23.1
+zod ^3.25.76
+dotenv ^18.0.10
+
+## Dev packages (npm devDependencies)
+typescript ^7.0.2
+tsx ^4.23.16                       # runs TS directly and the node:test suite
+@types/node, @types/express, @types/pg, @types/cors, @types/jsonwebtoken
+
+## External services / credentials you must provide (never commit values)
+ANTHROPIC_API_KEY        # Anthropic Console API key
+JWT_SECRET               # must equal backend_botivate_os JWT_SECRET
+DATABASE_URL             # app Postgres (conversations + user lookup)
+MCP_DATABASE_URL         # read-only DB role; required in production (see docs/DATABASE_MCP_SETUP.md)
+
+## Frontend (frontend_botivate_os) — no new packages
+Uses already-installed react, recharts, @tabler/icons-react, @radix-ui/react-dialog.
+Env: NEXT_PUBLIC_CHAT_API_URL (default http://localhost:5100)
+
+## Commands
+npm install
+npm run dev | build | start | typecheck | test
+npm run db:init -- --yes     # creates schema chat_claude (needs your approval)
