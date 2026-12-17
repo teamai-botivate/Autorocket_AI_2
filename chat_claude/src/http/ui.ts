@@ -18,8 +18,9 @@ export function mountUi(app: Express): void {
 	const password = process.env.DEMO_PASSWORD || "";
 	const accessKey = process.env.DEMO_ACCESS_KEY || "";
 
-	let cached: { token: string; exp: number } | null = null;
-	let inflight: Promise<{ token: string; exp: number }> | null = null;
+	type Sess = { token: string; exp: number; company: string };
+	let cached: Sess | null = null;
+	let inflight: Promise<Sess> | null = null;
 
 	const expOf = (jwt: string): number => {
 		try {
@@ -35,7 +36,7 @@ export function mountUi(app: Express): void {
 		return timingSafeEqual(h(given), h(accessKey));
 	};
 
-	async function signIn(): Promise<{ token: string; exp: number }> {
+	async function signIn(): Promise<Sess> {
 		const lr = await fetch(`${AR}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ loginMethod: "mobile", mobile, password }) });
 		if (!lr.ok) throw new Error(`AutoRocket login failed (${lr.status})`);
 		const cookies: string[] = lr.headers.getSetCookie();
@@ -49,16 +50,24 @@ export function mountUi(app: Express): void {
 		const tj = (await tr.json().catch(() => ({}))) as { data?: { token?: string } };
 		const token = tj.data?.token;
 		if (!tr.ok || !token) throw new Error(`Could not get chat token (${tr.status})`);
-		return { token, exp: expOf(token) };
+		// company name for the "Why this answer?" panel (read-only GET; not required for chat to work)
+		let company = "";
+		try {
+			const cr = await fetch(`${AR}/company-profile`, { headers: { Authorization: `Bearer ${access}` } });
+			company = String(((await cr.json()) as { data?: { name?: string } }).data?.name ?? "").slice(0, 120);
+		} catch {
+			/* optional */
+		}
+		return { token, exp: expOf(token), company };
 	}
 
-	async function session(): Promise<string> {
-		if (cached && cached.exp - Date.now() > 5 * 60_000) return cached.token; // reuse until 5 min before expiry
+	async function session(): Promise<Sess> {
+		if (cached && cached.exp - Date.now() > 5 * 60_000) return cached; // reuse until 5 min before expiry
 		inflight ??= signIn().finally(() => {
 			inflight = null;
 		});
 		cached = await inflight;
-		return cached.token;
+		return cached;
 	}
 
 	app.use(express.static(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "public"), { index: "index.html" })); // the page is always served
@@ -70,7 +79,8 @@ export function mountUi(app: Express): void {
 	app.get("/api/session", limiter, async (req: Request, res: Response) => {
 		if (accessKey && !sameKey(String(req.headers["x-access-key"] ?? ""))) return void res.status(401).json({ message: "Access key required" });
 		try {
-			res.json({ token: await session() });
+			const s = await session();
+			res.json({ token: s.token, company: s.company });
 		} catch (e) {
 			logger.error("ui session failed", { message: (e as Error).message });
 			res.status(502).json({ message: "Could not sign in to AutoRocket" });

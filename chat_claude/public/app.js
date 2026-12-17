@@ -8,6 +8,7 @@ const KEY = "ar_chat_token";
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
+const ctx = { company: "", domains: [] };
 let token = "", agents = [], convs = [], current = null, messages = [], attachments = [], busy = false, abortCtl = null, charts = [];
 
 /* ---------- token ---------- */
@@ -31,6 +32,7 @@ async function getSession() {
   const j = await r.json().catch(() => ({}));
   if (r.status === 401) { const err = new Error("ACCESS_KEY"); err.needKey = true; throw err; }
   if (!r.ok || !j.token) throw new Error(j.message || "Could not start the session");
+  ctx.company = j.company || "";
   return j.token;
 }
 async function boot() {
@@ -138,19 +140,40 @@ function toolRow(trace) {
   (trace || []).forEach((t) => w.append(el("span", "tool " + (t.ok ? "ok" : "bad"), friendly(t.label || t.name))));
   return w;
 }
-// Explains where an answer came from, using only what the server shares with the browser:
-// the question, which data lookups ran (names/status/time) and model/token facts. SQL and raw results are never sent to the browser.
+// Explains where an answer came from: who was signed in, which company, which data areas, which database,
+// which lookups/tables ran and (for admins, when the server sends it) the exact SQL. Result rows are never sent to the browser.
+function jwtClaims() { try { return JSON.parse(decodeURIComponent(escape(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))))); } catch (e) { return {}; } }
+function tablesOf(used) {
+  const set = new Set();
+  used.forEach((t) => {
+    (t.sql || []).forEach((q) => { const re = /\b(?:FROM|JOIN)\s+"?([A-Za-z0-9_]+)"?/gi; let m; while ((m = re.exec(q))) set.add(m[1]); });
+    const lab = String(t.label || ""); const m = /·\s*([A-Za-z0-9_]+)\s*$/.exec(lab);
+    if (m && /Reading table|Counting|Searching|Grouping|Opening|Summing|Averaging/i.test(lab)) set.add(m[1]);
+  });
+  return [...set];
+}
 function whyPanel(m, question) {
   const box = el("div", "whybox"), row = (k, v) => { const r = el("div", "wrow"); r.append(el("b", null, k), el("span", null, v)); box.append(r); };
-  const used = (m.toolTrace || []);
+  const used = m.toolTrace || [], c = jwtClaims();
   box.append(el("div", "wtitle", "Why you got this answer"));
   if (question) row("Your question", question.length > 160 ? question.slice(0, 160) + "…" : question);
+  row("1. Login", "Signed in to AutoRocket as " + (c.name || "your account") + (c.role ? " (" + String(c.role).toLowerCase() + ")" : "") + ".");
+  row("2. Company", (ctx.company || "Your company") + (c.tenantId ? " (id " + String(c.tenantId).slice(0, 8) + "…)" : "") + ". Every lookup is limited to this one company.");
+  const ag = agents.find((a) => a.key === (current && current.agent));
+  row("3. Access", (ag ? ag.label : "AI Assistant") + " · allowed data areas: " + (ctx.domains.length ? ctx.domains.join(", ") : "per your role") + ".");
+  row("4. Database", "AutoRocket live database, through a read-only connection (nothing was changed).");
   if (used.length) {
-    const l = el("div", "wrow"); l.append(el("b", null, "Data checked"));
-    const ul = el("ul"); used.forEach((t) => ul.append(el("li", null, (t.ok ? "✓ " : "✗ ") + friendly(t.label || t.name) + (t.ms != null ? " · " + (t.ms / 1000).toFixed(1) + " s" : ""))));
+    const l = el("div", "wrow"); l.append(el("b", null, "5. Lookups"));
+    const ul = el("ul"); used.forEach((t) => {
+      const li = el("li", null, (t.ok ? "✓ " : "✗ ") + friendly(t.label || t.name) + (t.ms != null ? " · " + (t.ms / 1000).toFixed(1) + " s" : ""));
+      (t.sql || []).forEach((q) => { const d = el("details", "sqld"), sm = el("summary", null, "Show SQL"), pre = el("pre"); pre.textContent = q; d.append(sm, pre); li.append(d); });
+      ul.append(li);
+    });
     l.append(ul); box.append(l);
-    row("How", "I looked up your company's live data (read-only, only your company) and wrote the answer from those results.");
+    const tb = tablesOf(used); if (tb.length) row("6. Tables read", tb.join(", "));
+    row("How", "The numbers come from those lookups on your live data; the wording of the answer was written from the results.");
     if (used.some((t) => !t.ok)) row("Note", "A lookup failed, so part of the answer may be incomplete. Try asking again.");
+    if (c.role && !/ADMIN/i.test(String(c.role)) && !used.some((t) => t.sql)) row("SQL", "The exact SQL is shown to admins only.");
   } else {
     row("How", "No company data was looked up for this reply. It comes from the conversation and general knowledge, so do not treat it as a figure from your records.");
   }
@@ -339,7 +362,7 @@ async function start() {
     const [st, ag] = await Promise.all([api("GET", "/chat/status"), api("GET", "/chat/agents")]);
     $("modelTag").textContent = st && st.model ? st.model : "";
     if (st && st.configured === false) $("status").textContent = "AI is not configured on the server yet.";
-    agents = ag || [];
+    agents = ag || []; ctx.domains = (st && st.domains) || [];
     const sel = $("agentSel"); sel.textContent = "";
     agents.forEach((a) => { const o = el("option", null, a.label || a.key); o.value = a.key; sel.append(o); });
     await loadConvs(); renderMessages();

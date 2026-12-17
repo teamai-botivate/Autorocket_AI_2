@@ -22,6 +22,8 @@ export interface ToolTraceItem {
 	label: string;
 	ok: boolean;
 	ms: number;
+	/** SQL that ran for this call (ADMIN/SUPERADMIN only; values inlined, never result rows). */
+	sql?: string[];
 }
 
 export interface AttachmentMeta {

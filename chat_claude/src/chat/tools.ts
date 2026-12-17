@@ -4,6 +4,7 @@ import type { Principal } from "../auth.js";
 import { getMcpPool } from "../db.js";
 import { createDbMcpServer, type McpContext } from "../mcp/server.js";
 import { getCatalog } from "../mcp/schema.js";
+import { captureSql } from "../mcp/sqltrace.js";
 
 export interface ToolDef {
 	name: string;
@@ -13,7 +14,7 @@ export interface ToolDef {
 
 export interface ToolRunner {
 	tools: ToolDef[];
-	call(name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }>;
+	call(name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean; sql?: string[] }>;
 	close(): Promise<void>;
 }
 
@@ -40,9 +41,10 @@ export async function createMcpToolRunner(p: Principal, hooks?: Pick<McpContext,
 	return {
 		tools: listed.tools.map((t) => ({ name: t.name, description: t.description ?? "", input_schema: t.inputSchema as Record<string, unknown> })),
 		async call(name, args) {
-			const r = await client.callTool({ name, arguments: args });
+			const { result: r, sql } = await captureSql(() => client.callTool({ name, arguments: args }));
 			const text = (r.content as { type: string; text?: string }[]).filter((c) => c.type === "text").map((c) => c.text ?? "").join("\n");
-			return { text, isError: Boolean(r.isError) };
+			// the SQL is shown only to admins (same people who may use run_sql)
+			return { text, isError: Boolean(r.isError), ...(sql.length && (p.role === "ADMIN" || p.role === "SUPERADMIN") ? { sql } : {}) };
 		},
 		async close() {
 			await Promise.allSettled([client.close(), server.close()]);

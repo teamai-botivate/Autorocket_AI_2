@@ -4,6 +4,7 @@
  * neither see nor change them. Reachable in-process (InMemoryTransport, used by the chat service)
  * or over stdio (src/mcp/stdio.ts, for MCP Inspector / Claude Desktop in local development).
  */
+import { recordSql } from "./sqltrace.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type pg from "pg";
 import { z } from "zod";
@@ -91,8 +92,10 @@ export function createDbMcpServer(ctx: McpContext): McpServer {
 			}
 		};
 
-	const query = (sql: { text: string; values: unknown[] }) =>
-		runReadOnly(ctx.pool, (c) => c.query(sql.text, sql.values)).then((r) => r.rows as Record<string, unknown>[]);
+	const query = (sql: { text: string; values: unknown[] }) => {
+		recordSql(sql.text, sql.values);
+		return runReadOnly(ctx.pool, (c) => c.query(sql.text, sql.values)).then((r) => r.rows as Record<string, unknown>[]);
+	};
 
 	server.registerTool("list_tables", {
 		description: "List the business tables you can query (name, domain, what it holds, main date column). Call this first when unsure which table has the data.",
@@ -323,6 +326,7 @@ function registerSqlTool(server: McpServer, ctx: McpContext): void {
 			const tables = new Map([...full.tables].filter(([, t]) => ctx.allowedDomains.has(t.def.domain)));
 			const cat: Catalog = { tables, fks: [] };
 			const prepared = prepareSql(cat, args.sql, ctx.tenantId, config.sqlMaxRows);
+			recordSql(`${args.sql} /* company filter added automatically */`);
 			const out = await Promise.race([
 				runReadOnly(ctx.pool, async (c) => {
 					const cost = planCost((await c.query(`EXPLAIN (FORMAT JSON) ${prepared.text}`, prepared.values)).rows);

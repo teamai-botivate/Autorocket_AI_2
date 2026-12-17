@@ -235,6 +235,7 @@ async function executeTool(
 			]);
 			content = r.text;
 			isError = r.isError;
+			if (r.sql?.length) item.sql = r.sql;
 		} catch {
 			content = JSON.stringify({ error: "The lookup timed out or failed. Try a narrower request." });
 		} finally {
